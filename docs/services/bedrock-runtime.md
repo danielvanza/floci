@@ -523,8 +523,10 @@ they are refused like the other blocks the proxy cannot translate.
 | `document`, `video`, `audio`, `searchResult`, `toolAddition`, `toolRemoval` | Refused with `400 ValidationException` before the backend is called. AWS accepts these blocks, but OpenAI chat completions has no equivalent the proxy can translate, so the error marks a proxy limit and nothing is dropped silently. |
 | `guardContent` with `image` | Refused with `400 ValidationException`. |
 
-A block is a union. One that carries a second member next to `text` or
-`guardContent` is also refused with `400 ValidationException`.
+A [ContentBlock](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_ContentBlock.html)
+is a union, so only one member may be set. The proxy refuses a block that carries
+another member next to `text` or `guardContent` with `400 ValidationException`. It does
+not check a block that carries `image`, `toolUse` or `toolResult` for a second member.
 
 ### Text requests
 
