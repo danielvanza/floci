@@ -8,6 +8,7 @@ import io.floci.aws.services.cloudformation.model.StackResource;
 import io.floci.aws.services.iam.IamService;
 import io.floci.aws.services.iam.model.IamGroup;
 import io.floci.aws.services.iam.model.IamPolicy;
+import io.floci.aws.services.iam.model.IamRole;
 import io.floci.aws.services.iam.model.IamUser;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
@@ -164,6 +165,112 @@ class IamManagedPolicyCfnProvisionerTest {
 
         verify(iam).createPolicyVersion(eq(ARN), any(), eq(true));
         assertEquals(ARN, r.getPhysicalId());
+    }
+
+    @Test
+    void unnamedPolicyKeepsItsGeneratedNameWhenTheDocumentChanges() throws Exception {
+        String generatedArn = "arn:aws:iam::000000000000:policy/my-stack-Policy-0412baf402c1";
+        IamPolicy policy = mock(IamPolicy.class);
+        when(policy.getArn()).thenReturn(generatedArn);
+        when(policy.getPolicyId()).thenReturn("AID1");
+        when(policy.getDefaultVersionId()).thenReturn("v2");
+        when(iam.createPolicy(eq("my-stack-Policy-0412baf402c1"), eq("/"), eq(null), any(), eq(Map.of())))
+                .thenThrow(new AwsException("EntityAlreadyExists", "already exists", 409));
+        when(iam.getPolicy(generatedArn)).thenReturn(policy);
+        when(iam.listEntitiesForPolicy(generatedArn))
+                .thenReturn(new IamService.PolicyEntities(List.of(), List.of(), List.of()));
+        when(iam.listPolicyVersions(generatedArn)).thenReturn(List.of());
+        StackResource r = resource();
+        r.setPhysicalId(generatedArn);
+        r.getAttributes().put("PolicyId", "AID1");
+        JsonNode previous = props("""
+                {"PolicyDocument": {"Version": "2012-10-17", "Statement": [{"Action": "s3:GetObject"}]}}
+                """);
+        JsonNode properties = props("""
+                {"PolicyDocument": {"Version": "2012-10-17", "Statement": [{"Action": "s3:PutObject"}]}}
+                """);
+
+        provisioner.provision(r, properties, new ProvisionContext(ctx(generatedArn).engine(), "us-east-1",
+                "000000000000", "my-stack", generatedArn, event -> { }, previous));
+
+        verify(iam).createPolicyVersion(eq(generatedArn), any(), eq(true));
+        assertEquals(generatedArn, r.getPhysicalId());
+    }
+
+    @Test
+    void unnamedPolicyGetsANewNameWhenTheDescriptionChanges() throws Exception {
+        String priorArn = "arn:aws:iam::000000000000:policy/my-stack-Policy-0412baf402c1";
+        IamPolicy policy = mock(IamPolicy.class);
+        when(policy.getArn()).thenReturn(ARN);
+        when(policy.getPolicyId()).thenReturn("AID2");
+        when(policy.getDefaultVersionId()).thenReturn("v1");
+        when(iam.createPolicy(any(), eq("/"), eq("new"), any(), eq(Map.of()))).thenReturn(policy);
+        StackResource r = resource();
+        r.setPhysicalId(priorArn);
+        JsonNode previous = props("""
+                {"Description": "old", "PolicyDocument": {"Version": "2012-10-17", "Statement": []}}
+                """);
+        JsonNode properties = props("""
+                {"Description": "new", "PolicyDocument": {"Version": "2012-10-17", "Statement": []}}
+                """);
+
+        provisioner.provision(r, properties, new ProvisionContext(ctx(priorArn).engine(), "us-east-1",
+                "000000000000", "my-stack", priorArn, event -> { }, previous));
+
+        assertEquals(ARN, r.getPhysicalId());
+        verify(iam, never()).createPolicyVersion(any(), any(), eq(true));
+    }
+
+    @Test
+    void deleteOfADisplacedPolicyDetachesEveryAttachedPrincipal() {
+        IamRole role = new IamRole();
+        role.setRoleName("web-role");
+        IamUser user = new IamUser();
+        user.setUserName("app-user");
+        IamGroup group = new IamGroup();
+        group.setGroupName("admins");
+        when(iam.listEntitiesForPolicy(ARN))
+                .thenReturn(new IamService.PolicyEntities(List.of(role), List.of(user), List.of(group)));
+
+        provisioner.delete(TYPE, ARN, "us-east-1");
+
+        InOrder order = inOrder(iam);
+        order.verify(iam).detachRolePolicy("web-role", ARN);
+        order.verify(iam).detachUserPolicy("app-user", ARN);
+        order.verify(iam).detachGroupPolicy("admins", ARN);
+        order.verify(iam).deletePolicy(ARN);
+    }
+
+    @Test
+    void deleteOfADisplacedPolicyToleratesOneAlreadyGone() {
+        when(iam.listEntitiesForPolicy(ARN)).thenThrow(new AwsException("NoSuchEntity", "gone", 404));
+
+        assertDoesNotThrow(() -> provisioner.delete(TYPE, ARN, "us-east-1"));
+        verify(iam, never()).deletePolicy(ARN);
+    }
+
+    @Test
+    void deleteOfADisplacedPolicyToleratesAnAlreadyDetachedRole() {
+        IamRole role = new IamRole();
+        role.setRoleName("web-role");
+        when(iam.listEntitiesForPolicy(ARN))
+                .thenReturn(new IamService.PolicyEntities(List.of(role), List.of(), List.of()));
+        doThrow(new AwsException("NoSuchEntity", "detached", 404)).when(iam).detachRolePolicy("web-role", ARN);
+
+        assertDoesNotThrow(() -> provisioner.delete(TYPE, ARN, "us-east-1"));
+        verify(iam).deletePolicy(ARN);
+    }
+
+    @Test
+    void deleteOfADisplacedPolicyPropagatesOtherDetachFailures() {
+        IamRole role = new IamRole();
+        role.setRoleName("web-role");
+        when(iam.listEntitiesForPolicy(ARN))
+                .thenReturn(new IamService.PolicyEntities(List.of(role), List.of(), List.of()));
+        doThrow(new AwsException("ServiceFailure", "boom", 500)).when(iam).detachRolePolicy("web-role", ARN);
+
+        assertThrows(AwsException.class, () -> provisioner.delete(TYPE, ARN, "us-east-1"));
+        verify(iam, never()).deletePolicy(ARN);
     }
 
     @Test

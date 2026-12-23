@@ -13,6 +13,7 @@ import io.quarkus.test.junit.mockito.InjectSpy;
 import io.restassured.specification.RequestSpecification;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
+import org.mockito.AdditionalMatchers;
 
 import java.lang.reflect.Field;
 import java.util.Arrays;
@@ -25,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
+
 import static org.mockito.Mockito.doThrow;
 
 /**
@@ -282,6 +284,107 @@ class CloudFormationManagedPolicyUpdateIntegrationTest {
             .formParam("StackName", stackName)
         .when()
             .post("/");
+    }
+
+    private static String unnamedPolicyTemplate(String roleName, String action, String description) {
+        return """
+                {
+                  "Resources": {
+                    "SessionPolicy": {
+                      "Type": "AWS::IAM::ManagedPolicy",
+                      "Properties": {
+                        "Description": "%s",
+                        "PolicyDocument": {
+                          "Version": "2012-10-17",
+                          "Statement": [{"Effect": "Allow", "Action": "%s", "Resource": "*"}]
+                        },
+                        "Roles": ["%s"]
+                      }
+                    }
+                  }
+                }
+                """.formatted(description, action, roleName);
+    }
+
+    private void createPlainRole(String roleName) {
+        iam("CreateRole", "RoleName", roleName, "AssumeRolePolicyDocument",
+                "{\"Version\":\"2012-10-17\",\"Statement\":[]}");
+    }
+
+    @Test
+    void unnamedPolicyKeepsItsArnWhenTheDocumentChanges() throws ReflectiveOperationException {
+        String suffix = Long.toString(System.nanoTime(), 36);
+        String stackName = "cfn-mp-unnamed-" + suffix;
+        String roleName = "mp-unnamed-role-" + suffix;
+        createPlainRole(roleName);
+
+        createStack(stackName, unnamedPolicyTemplate(roleName, "s3:GetObject", "first"));
+        assertStackStatus(stackName, "CREATE_COMPLETE");
+        String arn = stackResource(stackName, "SessionPolicy").getPhysicalId();
+
+        updateStack(stackName, unnamedPolicyTemplate(roleName, "s3:PutObject", "first"));
+        assertStackStatus(stackName, "UPDATE_COMPLETE");
+
+        StackResource updated = stackResource(stackName, "SessionPolicy");
+        assertEquals(arn, updated.getPhysicalId());
+        assertEquals(arn, updated.getAttributes().get("PolicyArn"));
+        assertTrue(iam("GetPolicy", "PolicyArn", arn).contains("<DefaultVersionId>v2</DefaultVersionId>"));
+        assertTrue(iam("ListAttachedRolePolicies", "RoleName", roleName).contains(arn));
+    }
+
+    @Test
+    void unnamedPolicyIsReplacedAndTheOldOneDeletedWhenTheDescriptionChanges()
+            throws ReflectiveOperationException {
+        String suffix = Long.toString(System.nanoTime(), 36);
+        String stackName = "cfn-mp-replace-" + suffix;
+        String roleName = "mp-replace-role-" + suffix;
+        createPlainRole(roleName);
+
+        createStack(stackName, unnamedPolicyTemplate(roleName, "s3:GetObject", "first"));
+        assertStackStatus(stackName, "CREATE_COMPLETE");
+        String oldArn = stackResource(stackName, "SessionPolicy").getPhysicalId();
+
+        updateStack(stackName, unnamedPolicyTemplate(roleName, "s3:GetObject", "second"));
+        assertStackStatus(stackName, "UPDATE_COMPLETE");
+
+        String newArn = stackResource(stackName, "SessionPolicy").getPhysicalId();
+        assertFalse(oldArn.equals(newArn));
+        String attached = iam("ListAttachedRolePolicies", "RoleName", roleName);
+        assertTrue(attached.contains(newArn));
+        assertFalse(attached.contains(oldArn));
+        given()
+            .contentType("application/x-www-form-urlencoded")
+            .header("Authorization", IAM_AUTH)
+            .formParam("Action", "GetPolicy")
+            .formParam("PolicyArn", oldArn)
+        .when()
+            .post("/")
+        .then()
+            .statusCode(404);
+    }
+
+    @Test
+    void failedReplacementOfAnUnnamedPolicyRestoresTheOriginalAndDeletesTheNewOne()
+            throws ReflectiveOperationException {
+        String suffix = Long.toString(System.nanoTime(), 36);
+        String stackName = "cfn-mp-replace-rollback-" + suffix;
+        String roleName = "mp-replace-rollback-role-" + suffix;
+        createPlainRole(roleName);
+
+        createStack(stackName, unnamedPolicyTemplate(roleName, "s3:GetObject", "first"));
+        assertStackStatus(stackName, "CREATE_COMPLETE");
+        String oldArn = stackResource(stackName, "SessionPolicy").getPhysicalId();
+
+        doThrow(new AwsException("ServiceFailure", "simulated attach failure", 500))
+                .when(iamService).attachRolePolicy(eq(roleName), AdditionalMatchers.not(eq(oldArn)));
+        updateStack(stackName, unnamedPolicyTemplate(roleName, "s3:GetObject", "second"));
+        assertStackStatus(stackName, "UPDATE_ROLLBACK_COMPLETE");
+
+        assertEquals(oldArn, stackResource(stackName, "SessionPolicy").getPhysicalId());
+        assertTrue(iam("ListAttachedRolePolicies", "RoleName", roleName).contains(oldArn));
+        String generatedPrefix = "<PolicyName>" + stackName + "-SessionPolicy-";
+        String[] ownedPolicies = iam("ListPolicies", "Scope", "Local").split(generatedPrefix, -1);
+        assertEquals(2, ownedPolicies.length);
     }
 
     @Test

@@ -66,7 +66,7 @@ public class IamManagedPolicyCfnProvisioner implements CfnResourceProvisioner {
     public void provision(StackResource r, JsonNode props, ProvisionContext ctx) {
         String policyName = ctx.resolveOptional(props, "ManagedPolicyName");
         if (policyName == null || policyName.isBlank()) {
-            policyName = ctx.generatePhysicalName(r.getLogicalId(), 128, false);
+            policyName = unnamedPolicyName(r, props, ctx);
         }
         String declaredPath = ctx.resolveOptionalWritten(props, "Path");
         String path = declaredPath == null ? "/" : declaredPath;
@@ -242,6 +242,19 @@ public class IamManagedPolicyCfnProvisioner implements CfnResourceProvisioner {
         }
     }
 
+    /**
+     * The name of a policy the template does not name: the one it already has when this update changes
+     * it in place, and a fresh generated name when the update replaces it (a changed {@code Path} or
+     * {@code Description}) or the policy is new.
+     */
+    private static String unnamedPolicyName(StackResource r, JsonNode props, ProvisionContext ctx) {
+        if (ctx.isUpdate() && AwsArnUtils.isArn(ctx.priorPhysicalId())
+                && !ctx.changes(TYPE, props).requiresReplacement()) {
+            return AwsArnUtils.parse(ctx.priorPhysicalId()).resourceId();
+        }
+        return ctx.generatePhysicalName(r.getLogicalId(), 128, false);
+    }
+
     /** Holds the template's values to the constraints IAM declares for {@code CreatePolicy}. */
     private static void checkCreateRequest(String policyName, String path, String description, String document) {
         MultivaluedMap<String, String> params = new MultivaluedHashMap<>();
@@ -383,6 +396,12 @@ public class IamManagedPolicyCfnProvisioner implements CfnResourceProvisioner {
 
     private record PrincipalDetachAction(List<String> previousNames, List<String> desiredNames,
                                          BiConsumer<String, String> detach, List<String> detachedNames) {
+    }
+
+    /** Deletes a policy a replacing update displaced, which has no attributes to name its targets. */
+    @Override
+    public void delete(String resourceType, String physicalId, String region) {
+        IamManagedPolicyDeletes.detachAndDeletePolicy(iamService, physicalId);
     }
 
     @Override

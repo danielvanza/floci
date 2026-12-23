@@ -94,6 +94,30 @@ final class IamManagedPolicyDeletes {
         deletePolicyTolerating(iamService, policyArn);
     }
 
+    /**
+     * The same delete for a policy known only by its ARN, such as one a replacing update displaced:
+     * the principals it is attached to are read from IAM. A policy already gone is tolerated.
+     */
+    static void detachAndDeletePolicy(IamService iamService, String policyArn) {
+        IamService.PolicyEntities attached;
+        try {
+            attached = iamService.listEntitiesForPolicy(policyArn);
+        } catch (AwsException e) {
+            if (!"NoSuchEntity".equals(e.getErrorCode())) {
+                throw e;
+            }
+            LOG.debugv("IAM policy already gone, treating as deleted: {0}", policyArn);
+            return;
+        }
+        detachTargets(policyArn, attached.roles().stream().map(IamRole::getRoleName).toList(),
+                iamService::detachRolePolicy);
+        detachTargets(policyArn, attached.users().stream().map(IamUser::getUserName).toList(),
+                iamService::detachUserPolicy);
+        detachTargets(policyArn, attached.groups().stream().map(IamGroup::getGroupName).toList(),
+                iamService::detachGroupPolicy);
+        deletePolicyTolerating(iamService, policyArn);
+    }
+
     static <T> List<String> recordedTargets(String targets, String ids, List<T> attached,
                                             Function<T, String> idGetter,
                                             Function<T, String> nameGetter) {
