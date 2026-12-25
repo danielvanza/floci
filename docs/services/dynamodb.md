@@ -3,6 +3,12 @@
 **Protocol:** JSON 1.0 (`X-Amz-Target: DynamoDB_20120810.*`)
 **Endpoint:** `POST http://localhost:4566/`
 
+## ListTables paging
+
+`ListTables` returns at most 100 table names per page, whether or not the request sets `Limit`.
+A page that is not the last carries `LastEvaluatedTableName`; pass it as `ExclusiveStartTableName`
+for the next page.
+
 ## ListTables authorization
 
 With IAM enforcement enabled, `ListTables` evaluates the regional table collection

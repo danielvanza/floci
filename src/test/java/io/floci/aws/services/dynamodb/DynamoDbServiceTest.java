@@ -586,6 +586,25 @@ class DynamoDbServiceTest {
     }
 
     @Test
+    void listTablesPagesAtOneHundredWhenNoLimitIsSet() {
+        String region = "eu-west-1";
+        for (int i = 1; i <= 101; i++) {
+            service.createTable(String.format("Table%03d", i),
+                    List.of(new KeySchemaElement("pk", "HASH")),
+                    List.of(new AttributeDefinition("pk", "S")),
+                    5L, 5L, region);
+        }
+
+        DynamoDbService.ListTablesResult first = service.listTables(region, null, null);
+        assertEquals(100, first.tableNames().size());
+        assertEquals("Table100", first.lastEvaluatedTableName());
+
+        DynamoDbService.ListTablesResult second = service.listTables(region, null, first.lastEvaluatedTableName());
+        assertEquals(List.of("Table101"), second.tableNames());
+        assertNull(second.lastEvaluatedTableName());
+    }
+
+    @Test
     void putAndGetItem() {
         String region = "eu-west-1";
         createUsersTable(region);
