@@ -8,6 +8,8 @@ import io.floci.core.storage.InMemoryStorage;
 import jakarta.ws.rs.core.Response;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -1170,6 +1172,30 @@ class SecretsManagerJsonHandlerTest {
         Response response = handler.handle("ListSecrets", req, REGION);
         assertThat(response.getStatus(), is(400));
         assertThat(((AwsErrorResponse) response.getEntity()).type(), is("InvalidParameterException"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"ListSecrets,rotation-status", "ListSecrets,Name", "BatchGetSecretValue,tag-keys"})
+    void filterKeyOutsideTheDocumentedSetIsRefused(String operation, String key) {
+        createSecret("secret-1");
+
+        ObjectNode req = MAPPER.createObjectNode();
+        req.putArray("Filters").addObject().put("Key", key).putArray("Values").add("true");
+        Response response = handler.handle(operation, req, REGION);
+        assertThat(response.getStatus(), is(400));
+        AwsErrorResponse error = (AwsErrorResponse) response.getEntity();
+        assertThat(error.type(), is("InvalidParameterException"));
+        assertThat(error.message(), containsString("Invalid filter key, must be one of"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"description", "name", "tag-key", "tag-value", "primary-region", "owning-service", "all"})
+    void everyDocumentedFilterKeyIsAccepted(String key) {
+        createSecret("secret-1");
+
+        ObjectNode req = MAPPER.createObjectNode();
+        req.putArray("Filters").addObject().put("Key", key).putArray("Values").add("secret");
+        assertThat(handler.handle("ListSecrets", req, REGION).getStatus(), is(200));
     }
 
     /** Small helper so the filter-cap test stays readable. */

@@ -188,11 +188,9 @@ public class SecretsManagerJsonHandler {
             }
 
             List<SecretsManagerService.Filter> filters = parseFilters(request);
-            if (filters.size() > MAX_FILTERS) {
-                return Response.status(400)
-                        .entity(new AwsErrorResponse("InvalidParameterException",
-                                "Filters can contain at most " + MAX_FILTERS + " items."))
-                        .build();
+            Response invalidFilters = rejectInvalidFilters(filters);
+            if (invalidFilters != null) {
+                return invalidFilters;
             }
 
             List<SecretsManagerService.BatchSecretValue> allFilteredValues =
@@ -557,13 +555,31 @@ public class SecretsManagerJsonHandler {
         return filters;
     }
 
-    private Response handleListSecrets(JsonNode request, String region) {
-        List<SecretsManagerService.Filter> filters = parseFilters(request);
+    /** The refusal of {@code Filters} over the cap or naming a key outside the model's enum, else null. */
+    private static Response rejectInvalidFilters(List<SecretsManagerService.Filter> filters) {
         if (filters.size() > MAX_FILTERS) {
             return Response.status(400)
                     .entity(new AwsErrorResponse("InvalidParameterException",
                             "Filters can contain at most " + MAX_FILTERS + " items."))
                     .build();
+        }
+        List<String> keys = SHAPES.shape("FilterNameStringType").enumValues();
+        for (SecretsManagerService.Filter filter : filters) {
+            if (!keys.contains(filter.key())) {
+                return Response.status(400)
+                        .entity(new AwsErrorResponse("InvalidParameterException",
+                                "Invalid filter key, must be one of " + String.join(" | ", keys)))
+                        .build();
+            }
+        }
+        return null;
+    }
+
+    private Response handleListSecrets(JsonNode request, String region) {
+        List<SecretsManagerService.Filter> filters = parseFilters(request);
+        Response invalidFilters = rejectInvalidFilters(filters);
+        if (invalidFilters != null) {
+            return invalidFilters;
         }
 
         String sortBy = request.hasNonNull("SortBy") ? JsonNodes.asText(request.path("SortBy")) : SORT_BY_CREATED_DATE;

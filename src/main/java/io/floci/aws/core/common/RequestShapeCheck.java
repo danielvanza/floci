@@ -155,6 +155,11 @@ public final class RequestShapeCheck {
             }
         }
 
+        /** The vendored shape {@code name}, or null where the model has none. */
+        public RequestShapeModel.Shape shape(String name) {
+            return model().shapes().get(name);
+        }
+
         private RequestShapeModel model() {
             RequestShapeModel loaded = model;
             if (loaded == null) {

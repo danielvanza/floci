@@ -27,8 +27,15 @@ OUTPUT = request_shapes.REPO_ROOT / "src/main/resources/aws/secretsmanager-reque
 MODEL = Path("secretsmanager/2017-10-17")
 
 
+def filter_keys(model: dict, document: dict) -> None:
+    """Keeps the model's `enum` of a filter's `Key`, which `ListSecrets` and `BatchGetSecretValue` refuse a value
+    outside of."""
+    document["shapes"]["FilterNameStringType"]["enum"] = model["shapes"]["FilterNameStringType"]["enum"]
+
+
 def main(argv: list[str] | None = None) -> int:
-    return request_shapes.main(argv, script=__file__, model=MODEL, output=OUTPUT, description=__doc__)
+    return request_shapes.main(argv, script=__file__, model=MODEL, output=OUTPUT, description=__doc__,
+                               extend=filter_keys)
 
 
 if __name__ == "__main__":

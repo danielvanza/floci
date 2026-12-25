@@ -23,11 +23,11 @@ public record RequestShapeModel(Map<String, String> operations, Map<String, Shap
 
     /**
      * One shape: its type, the shape of each structure member and the members it requires, or the
-     * list element or map value shape, and any string or list constraints the vendor retains.
+     * list element or map value shape, and any string or list constraints the vendor retains. {@code enumValues} is empty when the shape has no enum.
      */
     public record Shape(String type, Map<String, String> members, String element, List<String> required,
             Integer minLength, Integer maxLength, String pattern, Integer minItems, Integer maxItems,
-            boolean uniqueItems) {
+            boolean uniqueItems, List<String> enumValues) {
     }
 
     /** The vendored resource {@code name}; {@code description} names it in a failure. */
@@ -53,8 +53,15 @@ public record RequestShapeModel(Map<String, String> operations, Map<String, Shap
                     node.hasNonNull("pattern") ? JsonNodes.asText(node.get("pattern")) : null,
                     node.hasNonNull("minItems") ? JsonNodes.asInt(node.get("minItems"), 0) : null,
                     node.hasNonNull("maxItems") ? JsonNodes.asInt(node.get("maxItems"), 0) : null,
-                    JsonNodes.asBoolean(node.path("uniqueItems"), false)));
+                    JsonNodes.asBoolean(node.path("uniqueItems"), false),
+                    enumValues(node)));
         }
         return new RequestShapeModel(Map.copyOf(operations), Map.copyOf(shapes));
+    }
+
+    private static List<String> enumValues(JsonNode node) {
+        List<String> values = new ArrayList<>();
+        node.path("enum").forEach(value -> values.add(JsonNodes.asText(value)));
+        return List.copyOf(values);
     }
 }
