@@ -6074,6 +6074,9 @@
       }
     }
   },
+  "roleChains": {
+    "redshift": "sts:AssumeRole"
+  },
   "loadBalancerLogDelivery": {
     "service": "logdelivery.elasticloadbalancing.amazonaws.com",
     "action": "s3:PutObject",
